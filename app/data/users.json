@@ -1,0 +1,6 @@
+[
+  {"id": "alice", "name": "Alice Nguyen", "role": "Software Engineer", "team": "Engineering", "color": "sky"},
+  {"id": "hannah", "name": "Hannah Patel", "role": "HR Manager", "team": "People & Culture", "color": "violet"},
+  {"id": "finn", "name": "Finn O'Brien", "role": "Finance Analyst", "team": "Finance", "color": "emerald"},
+  {"id": "casey", "name": "Casey Morgan", "role": "Contractor (Frontend)", "team": "External", "color": "amber"}
+]

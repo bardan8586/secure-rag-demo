@@ -1,0 +1,34 @@
+/**
+ * Harbourline knowledge base: Relationship-based Access Control (ReBAC) schema.
+ * The same file is loaded into SpiceDB and into the in-process evaluator.
+ */
+
+definition user {}
+
+definition organization {
+    // full-time staff. Contractors are deliberately not employees.
+    relation employee: user
+}
+
+definition department {
+    relation manager: user
+    relation member: user
+
+    // general department docs: anyone in the team
+    permission read_general = member + manager
+    // confidential department docs: managers only
+    permission read_confidential = manager
+}
+
+definition document {
+    // visible to the whole company
+    relation company_wide: organization
+    // owned by a team, readable by that team
+    relation department: department
+    // locked to a team's managers
+    relation confidential_to: department
+    // shared one-to-one with a person
+    relation shared_with: user
+
+    permission view = shared_with + company_wide->employee + department->read_general + confidential_to->read_confidential
+}
