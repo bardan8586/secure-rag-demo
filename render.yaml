@@ -1,0 +1,19 @@
+# Render Blueprint: one free web service.
+# The hosted demo uses the in-process ReBAC evaluator (same schema.zed and
+# relationships as SpiceDB) so it fits in a single free service.
+services:
+  - type: web
+    name: secure-rag-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: AUTHZ_BACKEND
+        value: local
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_MODEL
+        value: llama-3.1-8b-instant
+      - key: LLM_API_KEY
+        sync: false   # optional; set it in the Render dashboard, or leave empty for no-key mode

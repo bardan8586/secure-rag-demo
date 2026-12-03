@@ -1,0 +1,24 @@
+# One command: docker compose up --build
+# App on http://localhost:8000, authorization decided by a real SpiceDB.
+services:
+  spicedb:
+    image: authzed/spicedb:v1.57.1
+    command: serve-testing --skip-release-check   # in-memory datastore, perfect for a demo
+    ports:
+      - "50051:50051"
+
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      AUTHZ_BACKEND: spicedb
+      SPICEDB_ENDPOINT: spicedb:50051
+      SPICEDB_TOKEN: devtoken
+      # Optional: any OpenAI-compatible endpoint. Leave the key empty for free no-key mode.
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.groq.com/openai/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-llama-3.1-8b-instant}
+    depends_on:
+      - spicedb
+    restart: on-failure   # retries until SpiceDB is accepting connections

@@ -1,0 +1,8 @@
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+langgraph==1.2.25
+fastembed==0.9.1
+numpy==2.5.5
+httpx==0.29.0
+pydantic==2.14.4
+authzed==1.25.0
