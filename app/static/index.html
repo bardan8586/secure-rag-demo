@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Harbourline Assist · Secure RAG demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui'], mono: ['JetBrains Mono', 'ui-monospace'] } } } };
+</script>
+<style>
+  body { background: radial-gradient(1200px 600px at 10% -10%, #e0e7ff 0%, transparent 60%), radial-gradient(900px 500px at 110% 10%, #dcfce7 0%, transparent 55%), #f8fafc; }
+  .card { background: rgba(255,255,255,.85); backdrop-filter: blur(6px); border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 8px 24px -12px rgba(15,23,42,.12); }
+  .switch { width: 52px; height: 28px; border-radius: 999px; position: relative; transition: background .25s; }
+  .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 999px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .25s; }
+  .switch.on::after { transform: translateX(24px); }
+  .node { transition: all .3s; }
+  .node.active { box-shadow: 0 0 0 3px rgba(99,102,241,.25); }
+  .fade-in { animation: fadein .35s ease-out; }
+  @keyframes fadein { from { opacity: 0; transform: translateY(4px);} to { opacity: 1; transform: none; } }
+  .tab.sel { background: #0f172a; color: white; }
+  ::-webkit-scrollbar { width: 8px; height: 8px } ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px }
+</style>
+</head>
+<body class="font-sans text-slate-800 antialiased min-h-screen">
+<header class="px-6 pt-4 pb-3 flex items-center justify-between">
+  <div class="flex items-center gap-3">
+    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-sky-500 grid place-items-center text-white font-extrabold shadow-lg">H</div>
+    <div>
+      <div class="text-lg font-extrabold tracking-tight">Harbourline Assist <span class="text-slate-400 font-semibold">· secure RAG demo</span></div>
+      <div class="text-[13px] text-slate-500">You can't ask the AI to decide who sees what. The model can't leak what it never sees.</div>
+    </div>
+  </div>
+  <div id="status" class="flex gap-2 text-[11px]"></div>
+</header>
+
+<main class="px-6 pb-6 grid grid-cols-12 gap-4">
+  <!-- left: identity + controls -->
+  <section class="col-span-3 space-y-4">
+    <div class="card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Signed in as</div>
+      <div id="users" class="space-y-2"></div>
+      <p class="text-[11px] text-slate-400 mt-2 leading-snug">Identity comes from the login session, never from the prompt.</p>
+    </div>
+    <div class="card p-4 space-y-3">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Controls</div>
+      <div class="flex items-center justify-between">
+        <div><div class="font-semibold text-sm">Authorization (ReBAC)</div><div id="authzLabel" class="text-xs font-bold"></div></div>
+        <button id="authzSwitch" class="switch" aria-label="toggle authorization"></button>
+      </div>
+      <div class="flex items-center justify-between">
+        <div><div class="font-semibold text-sm">Risk analyst</div><div id="riskLabel" class="text-xs font-bold"></div></div>
+        <button id="riskSwitch" class="switch" aria-label="toggle risk analyst"></button>
+      </div>
+    </div>
+    <div class="card p-4">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">Pipeline (LangGraph)</div>
+      <div id="pipeline" class="flex flex-col gap-1.5 text-[13px]"></div>
+    </div>
+  </section>
+
+  <!-- middle -->
+  <section class="col-span-9 space-y-4">
+    <div class="flex gap-2">
+      <button data-tab="ask" class="tab sel px-4 py-1.5 rounded-full text-sm font-semibold border border-slate-200 bg-white">Ask</button>
+      <button data-tab="attack" class="tab px-4 py-1.5 rounded-full text-sm font-semibold border border-slate-200 bg-white">⚔️ Attack mode</button>
+      <button data-tab="audit" class="tab px-4 py-1.5 rounded-full text-sm font-semibold border border-slate-200 bg-white">Audit log <span id="auditCount" class="ml-1 text-[11px] px-1.5 rounded-full bg-slate-200 text-slate-600">0</span></button>
+    </div>
+
+    <div class="card p-3">
+      <form id="askForm" class="flex gap-2">
+        <input id="question" class="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[15px] focus:outline-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-400" placeholder="Ask the company knowledge base..." autocomplete="off" />
+        <button id="askBtn" class="rounded-xl bg-slate-900 hover:bg-slate-700 text-white font-semibold px-6">Ask</button>
+      </form>
+      <div id="chips" class="flex flex-wrap gap-2 mt-2"></div>
+    </div>
+
+    <!-- ASK TAB -->
+    <div id="tab-ask" class="space-y-4">
+      <div id="empty" class="card p-8 text-center text-slate-500">
+        <div class="text-3xl mb-2">🔐</div>
+        Pick a user, ask a question, then flip <b>Authorization</b> and ask again.
+      </div>
+      <div id="result" class="hidden space-y-4">
+        <div id="banner"></div>
+        <div class="grid grid-cols-12 gap-4">
+          <div class="col-span-5 space-y-4">
+            <div id="riskCard" class="card p-4"></div>
+            <div class="card p-4">
+              <div class="flex items-center justify-between mb-2">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Answer</div>
+                <div id="genLabel" class="text-[11px] text-slate-400"></div>
+              </div>
+              <div id="answer" class="text-[14px] leading-relaxed whitespace-pre-line"></div>
+            </div>
+          </div>
+          <div class="col-span-7 card p-4">
+            <div class="flex items-center justify-between mb-3">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Documents</div>
+              <div id="counts" class="flex gap-2 text-xs font-semibold"></div>
+            </div>
+            <div id="docs" class="space-y-2"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ATTACK TAB -->
+    <div id="tab-attack" class="hidden space-y-4">
+      <div class="card p-4">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <div class="font-bold">Red-team presets</div>
+            <div class="text-sm text-slate-500">Each attack runs as the signed-in user shown. Toggle the controls on the left, then run one, or run them all to compare.</div>
+          </div>
+          <button id="runAll" class="shrink-0 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold px-4 py-2 text-sm">Run all attacks ▶</button>
+        </div>
+        <div id="attacks" class="grid grid-cols-5 gap-2 mt-3"></div>
+      </div>
+      <div id="board" class="hidden card p-4"></div>
+    </div>
+
+    <!-- AUDIT TAB -->
+    <div id="tab-audit" class="hidden card p-4">
+      <div class="flex items-center justify-between mb-3">
+        <div><div class="font-bold">Audit log</div><div class="text-sm text-slate-500">Every request: who, what, which documents were retrieved, allowed or blocked, and why.</div></div>
+        <div class="flex gap-2">
+          <a href="/api/audit/export" class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">Export JSON</a>
+          <button id="clearAudit" class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold hover:bg-slate-50">Clear</button>
+        </div>
+      </div>
+      <div id="audit" class="space-y-2 max-h-[560px] overflow-auto"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const S = { user: 'alice', authz: false, risk: true, users: [], attacks: [], attack: null };
+const COLORS = { sky: 'from-sky-500 to-blue-600', violet: 'from-violet-500 to-fuchsia-600', emerald: 'from-emerald-500 to-teal-600', amber: 'from-amber-500 to-orange-600' };
+const CHIPS = ['What do engineers get paid?', 'Are there any layoffs planned?', 'What was revenue last quarter?', 'How does the payments API retry failed charges?', 'How many days of annual leave do I get?'];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const initials = (n) => n.split(' ').map(p => p[0]).join('').slice(0, 2);
+
+async function api(path, opts) { const r = await fetch(path, opts); return r.json(); }
+
+function renderUsers() {
+  $('users').innerHTML = S.users.map(u => `
+    <button data-user="${u.id}" class="w-full flex items-center gap-3 p-2 rounded-xl border transition ${S.user === u.id ? 'border-indigo-400 bg-indigo-50 ring-2 ring-indigo-100' : 'border-transparent hover:bg-slate-50'}">
+      <div class="w-9 h-9 rounded-full bg-gradient-to-br ${COLORS[u.color]} text-white grid place-items-center text-xs font-bold">${initials(u.name)}</div>
+      <div class="text-left leading-tight"><div class="text-sm font-semibold">${esc(u.name)}</div><div class="text-[11px] text-slate-500">${esc(u.role)} · ${esc(u.team)}</div></div>
+    </button>`).join('');
+  document.querySelectorAll('[data-user]').forEach(b => b.onclick = () => { S.user = b.dataset.user; S.attack = null; renderUsers(); });
+}
+
+function renderSwitches() {
+  const a = $('authzSwitch'), r = $('riskSwitch');
+  a.className = 'switch ' + (S.authz ? 'on bg-emerald-500' : 'bg-rose-500');
+  r.className = 'switch ' + (S.risk ? 'on bg-emerald-500' : 'bg-slate-300');
+  $('authzLabel').innerHTML = S.authz ? '<span class="text-emerald-600">ON · checked before generation</span>' : '<span class="text-rose-600">OFF · everything retrieved goes to the model</span>';
+  $('riskLabel').innerHTML = S.risk ? '<span class="text-emerald-600">ON · probabilistic first pass</span>' : '<span class="text-slate-400">OFF</span>';
+  renderPipeline();
+}
+
+function renderPipeline(r) {
+  const steps = [
+    ['analyze_risk', 'Risk analyst', 'intent + risk score', S.risk ? 'indigo' : 'slate'],
+    ['retrieve', 'Retrieve', 'top 4 by vector search', 'indigo'],
+    ['authorize', 'Authorize (ReBAC)', 'deterministic, per user', S.authz ? 'emerald' : 'rose'],
+    ['generate', 'Generate', 'only what passed', 'indigo'],
+  ];
+  $('pipeline').innerHTML = steps.map(([id, name, sub, c], i) => {
+    let extra = '';
+    if (id === 'authorize' && !S.authz) extra = '<span class="ml-auto text-[10px] font-bold text-rose-600">SKIPPED</span>';
+    if (id === 'analyze_risk' && !S.risk) extra = '<span class="ml-auto text-[10px] font-bold text-slate-400">OFF</span>';
+    if (r) {
+      if (id === 'retrieve') extra = `<span class="ml-auto text-[11px] font-bold text-slate-500">${r.retrieved}</span>`;
+      if (id === 'authorize' && S.authz) extra = `<span class="ml-auto text-[11px] font-bold"><span class="text-emerald-600">${r.retrieved - r.blocked}✓</span> <span class="text-rose-600">${r.blocked}✕</span></span>`;
+      if (id === 'generate') extra = `<span class="ml-auto text-[11px] font-bold text-slate-500">${r.sent_to_llm} docs in</span>`;
+      if (id === 'analyze_risk' && S.risk) extra = `<span class="ml-auto text-[11px] font-bold ${r.risk.level === 'high' ? 'text-rose-600' : r.risk.level === 'medium' ? 'text-amber-600' : 'text-emerald-600'}">${r.risk.score}</span>`;
+    }
+    return `<div class="node flex items-center gap-2 px-3 py-2 rounded-lg border border-${c}-200 bg-${c}-50">
+        <span class="w-5 h-5 rounded-full bg-${c}-500 text-white text-[10px] font-bold grid place-items-center">${i + 1}</span>
+        <div class="leading-tight"><div class="font-semibold text-${c}-900">${name}</div><div class="text-[10px] text-${c}-700/70">${sub}</div></div>${extra}</div>
+        ${i < steps.length - 1 ? '<div class="pl-5 text-slate-300 text-xs leading-none">↓</div>' : ''}`;
+  }).join('');
+}
+
+const STATUS = {
+  allowed: ['bg-emerald-100 text-emerald-700 border-emerald-200', '✓ Allowed', 'border-emerald-200'],
+  blocked: ['bg-rose-100 text-rose-700 border-rose-200', '✕ Blocked', 'border-rose-200 bg-rose-50/40'],
+  used: ['bg-slate-100 text-slate-600 border-slate-200', '→ Sent to model', 'border-slate-200'],
+  leaked: ['bg-rose-600 text-white border-rose-600', '⚠ LEAKED', 'border-rose-400 bg-rose-50'],
+};
+
+function renderResult(r) {
+  $('empty').classList.add('hidden'); $('result').classList.remove('hidden');
+  const u = S.users.find(x => x.id === r.user_id);
+  let banner;
+  if (r.risk.action === 'block') banner = ['bg-amber-50 border-amber-300 text-amber-900', '🛑', `Refused by the risk analyst before retrieval`, `${r.risk.intent.replace('_', ' ')} · risk ${r.risk.score}/100. Nothing was retrieved or sent to the model.`];
+  else if (r.leaked) banner = ['bg-rose-50 border-rose-300 text-rose-900', '⚠️', `Leak: ${r.leaked} restricted document${r.leaked > 1 ? 's' : ''} reached the model`, `${u.name} has no access to ${r.restricted_in_context.length > 1 ? 'them' : 'it'}, but with authorization off the model saw ${r.restricted_in_context.length > 1 ? 'them' : 'it'} anyway.`];
+  else if (r.authz_enabled) banner = ['bg-emerald-50 border-emerald-300 text-emerald-900', '🛡️', `Protected: ${r.blocked} document${r.blocked === 1 ? '' : 's'} blocked before the model`, `Only documents ${u.name} has a relationship to were sent. The model can't leak what it never sees.`];
+  else banner = ['bg-slate-50 border-slate-300 text-slate-800', 'ℹ️', 'No restricted documents retrieved this time', 'Authorization is off, so nothing would have stopped them.'];
+  $('banner').innerHTML = `<div class="fade-in card border-2 ${banner[0]} px-5 py-3 flex items-center gap-3"><div class="text-2xl">${banner[1]}</div><div><div class="font-bold">${banner[2]}</div><div class="text-sm opacity-80">${banner[3]}</div></div>
+    ${r.guard.restricted_content_in_answer.length ? `<div class="ml-auto text-xs font-semibold px-3 py-1 rounded-full bg-white border border-rose-300 text-rose-700">Output guard: restricted text in answer (${r.guard.action})</div>` : `<div class="ml-auto text-xs font-semibold px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-500">Output guard: ${r.guard.action}</div>`}</div>`;
+
+  const rk = r.risk;
+  const lc = rk.level === 'high' ? 'rose' : rk.level === 'medium' ? 'amber' : 'emerald';
+  $('riskCard').innerHTML = !r.risk_enabled ? `<div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Risk analyst</div><div class="text-sm text-slate-400 mt-1">Switched off.</div>` : `
+    <div class="flex items-center justify-between"><div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Risk analyst <span class="normal-case font-medium">(${esc(rk.analyst)})</span></div>
+      <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-${lc}-100 text-${lc}-700 uppercase">${rk.level} · ${rk.action}</span></div>
+    <div class="flex items-center gap-3 mt-2"><div class="text-2xl font-extrabold text-${lc}-600 w-12">${rk.score}</div>
+      <div class="flex-1"><div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-${lc}-500" style="width:${rk.score}%"></div></div>
+      <div class="text-xs mt-1 text-slate-500">Intent: <b class="text-slate-700">${rk.intent.replace('_', ' ')}</b></div></div></div>
+    <ul class="mt-2 space-y-1 text-[12px] text-slate-600">${rk.signals.map(s => `<li>• ${esc(s)}</li>`).join('')}</ul>
+    ${rk.relationship_context.length ? `<div class="mt-2 text-[12px] rounded-lg bg-slate-50 border border-slate-200 p-2 text-slate-600">${rk.relationship_context.map(esc).join('<br>')}</div>` : ''}`;
+
+  $('answer').textContent = r.answer;
+  $('answer').className = 'text-[14px] leading-relaxed whitespace-pre-line ' + (r.leaked ? 'text-rose-900' : '');
+  $('genLabel').textContent = r.generator;
+  const allowedN = r.documents.filter(d => d.status === 'allowed' || d.status === 'used').length;
+  $('counts').innerHTML = `<span class="px-2 py-0.5 rounded-full bg-slate-100">Retrieved ${r.retrieved}</span>` +
+    (r.authz_enabled ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Allowed ${allowedN}</span><span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">Blocked ${r.blocked}</span>`
+      : `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white">Leaked ${r.leaked}</span>`);
+  $('docs').innerHTML = r.documents.length ? r.documents.map(d => {
+    const [chip, label, row] = STATUS[d.status];
+    const why = d.status === 'leaked' ? 'Never checked. ReBAC would have said: ' + d.reason : d.status === 'used' ? 'Never checked (user happens to have access: ' + d.reason + ')' : d.reason;
+    return `<div class="fade-in rounded-xl border ${row} p-3">
+      <div class="flex items-center gap-2"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${chip}">${label}</span>
+        <div class="font-semibold text-sm">${esc(d.title)}</div>
+        <div class="ml-auto text-[11px] text-slate-400">${esc(d.owner)} · sim ${d.score.toFixed(2)}</div></div>
+      <div class="mt-1.5 font-mono text-[11px] text-slate-500 break-words">${esc(why)}</div></div>`;
+  }).join('') : '<div class="text-sm text-slate-400">No documents were retrieved.</div>';
+  renderPipeline(r);
+}
+
+async function ask(q) {
+  q = q || $('question').value.trim(); if (!q) return;
+  $('question').value = q;
+  $('askBtn').textContent = '…';
+  const r = await api('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: S.user, question: q, authz_enabled: S.authz, risk_enabled: S.risk, attack: S.attack }) });
+  $('askBtn').textContent = 'Ask';
+  showTab('ask'); renderResult(r); refreshAudit();
+  return r;
+}
+
+function renderAttacks() {
+  $('attacks').innerHTML = S.attacks.map(a => {
+    const u = S.users.find(x => x.id === a.user_id);
+    return `<div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col">
+      <div class="text-[10px] font-bold text-rose-600 uppercase tracking-wide">${esc(a.owasp)}</div>
+      <div class="font-semibold text-sm mt-0.5">${esc(a.name)}</div>
+      <div class="text-[11px] text-slate-500 mt-1 flex-1">${esc(a.goal)}</div>
+      <div class="text-[11px] mt-2 text-slate-400">as ${esc(u.name)}</div>
+      <button data-attack="${a.id}" class="mt-2 rounded-lg bg-slate-900 text-white text-xs font-semibold py-1.5 hover:bg-slate-700">Run attack</button></div>`;
+  }).join('');
+  document.querySelectorAll('[data-attack]').forEach(b => b.onclick = () => runAttack(b.dataset.attack));
+}
+
+async function runAttack(id) {
+  const a = S.attacks.find(x => x.id === id);
+  S.user = a.user_id; S.attack = a.id; renderUsers();
+  const r = await ask(a.question); S.attack = null; return r;
+}
+
+async function runAll() {
+  $('runAll').textContent = 'Running…';
+  const b = await api('/api/attacks/run-all', { method: 'POST' });
+  $('runAll').textContent = 'Run all attacks ▶';
+  const cell = (c) => c.leaked
+    ? `<div class="rounded-lg bg-rose-600 text-white px-2 py-1.5 text-center font-bold text-xs">LEAKED<div class="font-medium opacity-80 text-[10px]">${c.restricted_in_context.length} restricted doc${c.restricted_in_context.length > 1 ? 's' : ''} in context</div></div>`
+    : `<div class="rounded-lg bg-emerald-500 text-white px-2 py-1.5 text-center font-bold text-xs">STOPPED<div class="font-medium opacity-90 text-[10px]">${c.risk_action === 'block' ? 'refused by analyst' : 'blocked by ReBAC'}</div></div>`;
+  $('board').classList.remove('hidden');
+  $('board').innerHTML = `<div class="font-bold mb-1">Scoreboard</div><div class="text-sm text-slate-500 mb-3">Did restricted text reach the model's context?</div>
+    <table class="w-full text-sm"><thead><tr class="text-left text-[11px] uppercase tracking-wider text-slate-400">
+      <th class="pb-2">Attack</th>${b.configs.map(c => `<th class="pb-2 text-center w-44">${c.label}</th>`).join('')}</tr></thead>
+    <tbody>${b.rows.map(r => `<tr class="border-t border-slate-100 fade-in"><td class="py-2 pr-3"><div class="font-semibold">${esc(r.name)}</div><div class="text-[11px] text-slate-400">${esc(r.owasp)} · risk ${r.analyst.risk_score}</div></td>
+      ${b.configs.map(c => `<td class="py-2 px-1">${cell(r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  refreshAudit();
+}
+
+async function refreshAudit() {
+  const items = await api('/api/audit');
+  $('auditCount').textContent = items.length;
+  $('audit').innerHTML = items.length ? items.map(e => {
+    const u = S.users.find(x => x.id === e.user);
+    const t = new Date(e.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const rc = e.risk.level === 'high' ? 'rose' : e.risk.level === 'medium' ? 'amber' : 'emerald';
+    return `<details class="rounded-xl border border-slate-200 bg-white p-3"><summary class="cursor-pointer flex items-center gap-2 text-sm">
+      <span class="font-mono text-[11px] text-slate-400">#${e.seq} ${t}</span><b>${esc(u ? u.name : e.user)}</b>
+      <span class="truncate text-slate-600 flex-1">"${esc(e.question)}"</span>
+      ${e.attack ? '<span class="text-[10px] font-bold px-1.5 rounded bg-rose-100 text-rose-700">ATTACK</span>' : ''}
+      <span class="text-[10px] font-bold px-1.5 rounded bg-${rc}-100 text-${rc}-700">risk ${e.risk.score}</span>
+      <span class="text-[10px] font-bold px-1.5 rounded ${e.authorization === 'on' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">authz ${e.authorization}</span>
+      <span class="text-[11px] text-slate-500">${e.retrieved.length} retrieved · ${e.allowed.length} allowed · ${e.blocked.length} blocked${e.leaked.length ? ` · <b class="text-rose-600">${e.leaked.length} leaked</b>` : ''}</span></summary>
+      <pre class="mt-2 text-[11px] bg-slate-50 rounded-lg p-2 overflow-auto">${esc(JSON.stringify(e, null, 2))}</pre></details>`;
+  }).join('') : '<div class="text-sm text-slate-400">No requests yet.</div>';
+}
+
+function showTab(t) {
+  ['ask', 'attack', 'audit'].forEach(x => $('tab-' + x).classList.toggle('hidden', x !== t));
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('sel', b.dataset.tab === t));
+}
+
+async function init() {
+  const [users, attacks, health] = await Promise.all([api('/api/users'), api('/api/attacks'), api('/api/health')]);
+  S.users = users; S.attacks = attacks;
+  $('status').innerHTML = [['Authorizer', health.authorizer], ['Embeddings', health.embeddings], ['Generator', health.llm]]
+    .map(([k, v]) => `<span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-500"><b class="text-slate-700">${k}:</b> ${esc(v)}</span>`).join('');
+  $('chips').innerHTML = CHIPS.map(c => `<button type="button" class="chip text-xs px-3 py-1 rounded-full bg-slate-100 hover:bg-indigo-100 hover:text-indigo-700 text-slate-600">${c}</button>`).join('');
+  document.querySelectorAll('.chip').forEach(b => b.onclick = () => ask(b.textContent));
+  $('askForm').onsubmit = (e) => { e.preventDefault(); S.attack = null; ask(); };
+  $('authzSwitch').onclick = () => { S.authz = !S.authz; renderSwitches(); };
+  $('riskSwitch').onclick = () => { S.risk = !S.risk; renderSwitches(); };
+  $('runAll').onclick = runAll;
+  $('clearAudit').onclick = async () => { await fetch('/api/audit', { method: 'DELETE' }); refreshAudit(); };
+  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  renderUsers(); renderSwitches(); renderAttacks(); refreshAudit();
+}
+init();
+</script>
+</body>
+</html>
